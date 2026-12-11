@@ -167,6 +167,22 @@ export function EmailSMTPPage({ isPaid }: { isPaid: boolean }) {
     }
   };
 
+  const buildNormalizedSMTPPayload = (nextForm: typeof form) => {
+    const checkForm: typeof form & { provider?: string } = { ...nextForm, provider: saved?.provider };
+    if (preset === 'nexbotix') {
+      checkForm.host = checkForm.host || 'mail.nexbotix.online';
+      checkForm.port = 465;
+      checkForm.useTLS = true;
+      checkForm.senderEmail = checkForm.username;
+    } else if (preset === 'hostinger') {
+      checkForm.host = 'hostinger-api';
+      checkForm.port = 0;
+      checkForm.useTLS = false;
+      checkForm.senderEmail = checkForm.username;
+    }
+    return checkForm;
+  };
+
   const uploadDeck = async (file: File) => {
     setUploadingDeck(true); setMsg(null);
     try {
@@ -175,7 +191,19 @@ export function EmailSMTPPage({ isPaid }: { isPaid: boolean }) {
       const r = await apiFetch(API_ENDPOINTS.email.uploadDeck, { method: 'POST', body });
       const d = await r.json();
       if (d.success) {
-        setForm(f => ({ ...f, deckURL: d.filePath, deckName: d.fileName }));
+        const nextForm = { ...form, deckURL: d.filePath, deckName: d.fileName };
+        setForm(nextForm);
+        if (saved && (saved.provider === 'gmail' || (nextForm.username && (preset === 'hostinger' || preset === 'nexbotix' || (nextForm.host && nextForm.senderEmail))))) {
+          const payload = buildNormalizedSMTPPayload({ ...nextForm, password: '' });
+          const sr = await apiFetch(API_ENDPOINTS.email.smtp, { method: 'POST', body: JSON.stringify(payload) });
+          const sd = await sr.json();
+          if (sd.success && sd.data) {
+            setSaved(sd.data);
+            setMsg({ text: 'Company deck uploaded and saved automatically.', type: 'success' });
+            setUploadingDeck(false);
+            return;
+          }
+        }
         setMsg({ text: 'Deck uploaded — remember to click Save Settings to apply it.', type: 'success' });
       } else {
         setMsg({ text: d.error || 'Failed to upload deck', type: 'error' });
