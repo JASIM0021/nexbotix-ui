@@ -168,6 +168,7 @@ export const API_ENDPOINTS = {
     schedule: `${API_BASE_URL}/api/email/schedule`,
     cancelSchedule: (id: string) => `${API_BASE_URL}/api/email/schedule/${id}`,
     templates: `${API_BASE_URL}/api/email/templates`,
+    updateTemplate: (id: string) => `${API_BASE_URL}/api/email/templates/${id}`,
     deleteTemplate: (id: string) => `${API_BASE_URL}/api/email/templates/${id}`,
     bot: `${API_BASE_URL}/api/email/bot`,
     copyBot: `${API_BASE_URL}/api/email/bot/copy-from-whatsapp`,

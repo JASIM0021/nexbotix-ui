@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { FileText, Plus, Trash2, Loader2, X, Variable, BookOpen, Check, Eye } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { FileText, Plus, Trash2, Pencil, Loader2, X, Variable, BookOpen, Check, Eye } from 'lucide-react';
 import { apiFetch, API_ENDPOINTS } from '@/config/api';
 
 interface EmailTemplate { id: string; name: string; category: string; subject: string; bodyHtml: string; variables: string[]; createdAt: string }
@@ -322,6 +322,7 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
   const [preview, setPreview] = useState<EmailTemplate | PredefTemplate | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -329,6 +330,7 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
   const [seeding, setSeeding] = useState<string | null>(null);
   const [seeded, setSeeded] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({ name: '', category: 'Marketing', subject: '', bodyHtml: DEFAULT_HTML, variables: '' });
+  const formRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { if (isPaid) load(); }, [isPaid]);
 
@@ -345,22 +347,57 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
     setLoading(false);
   };
 
+  const resetFormState = () => {
+    setEditingId(null);
+    setShowForm(false);
+    setForm({ name: '', category: 'Marketing', subject: '', bodyHtml: DEFAULT_HTML, variables: '' });
+  };
+
+  const startEdit = (tmpl: EmailTemplate) => {
+    setEditingId(tmpl.id);
+    setForm({
+      name: tmpl.name,
+      category: tmpl.category || 'Marketing',
+      subject: tmpl.subject,
+      bodyHtml: tmpl.bodyHtml,
+      variables: (tmpl.variables || []).join(', '),
+    });
+    setShowLibrary(false);
+    setShowForm(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
   const save = async () => {
     if (!form.name.trim() || !form.subject.trim()) { alert('Name and subject required'); return; }
     setSaving(true);
     const vars = form.variables.split(',').map(v => v.trim()).filter(Boolean);
+    const payload = {
+      name: form.name.trim(),
+      category: form.category,
+      subject: form.subject.trim(),
+      bodyHtml: form.bodyHtml,
+      variables: vars,
+    };
     try {
-      const r = await apiFetch(API_ENDPOINTS.email.templates, {
-        method: 'POST',
-        body: JSON.stringify({ name: form.name, category: form.category, subject: form.subject, bodyHtml: form.bodyHtml, variables: vars }),
+      const isEditing = Boolean(editingId);
+      const url = editingId ? API_ENDPOINTS.email.updateTemplate(editingId) : API_ENDPOINTS.email.templates;
+      const r = await apiFetch(url, {
+        method: editingId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
       });
       const d = await r.json();
       if (d.success) {
-        setTemplates(t => [d.data, ...t]);
-        setSeeded(s => new Set([...s, form.name]));
-        setShowForm(false);
-        setForm({ name: '', category: 'Marketing', subject: '', bodyHtml: DEFAULT_HTML, variables: '' });
-      } else alert(d.error);
+        setTemplates(prev => {
+          const next = isEditing
+            ? prev.map(t => (t.id === editingId ? d.data : t))
+            : [d.data, ...prev];
+          setSeeded(new Set(next.map((t: EmailTemplate) => t.name)));
+          return next;
+        });
+        resetFormState();
+      } else alert(d.error || 'Failed to save template');
     } catch { alert('Failed to save'); }
     setSaving(false);
   };
@@ -404,7 +441,16 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
             <BookOpen size={15} />
             Starter Library
           </button>
-          <button onClick={() => { setShowForm(v => !v); setShowLibrary(false); }}
+          <button onClick={() => {
+            if (showForm) {
+              resetFormState();
+            } else {
+              setEditingId(null);
+              setForm({ name: '', category: 'Marketing', subject: '', bodyHtml: DEFAULT_HTML, variables: '' });
+              setShowForm(true);
+              setShowLibrary(false);
+            }
+          }}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition-colors">
             {showForm ? <X size={15} /> : <Plus size={15} />}
             {showForm ? 'Cancel' : 'New Template'}
@@ -461,10 +507,17 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
         </div>
       )}
 
-      {/* Create form */}
+      {/* Create / Edit form */}
       {showForm && (
-        <div className="bg-white rounded-xl border border-blue-200 p-5 space-y-4">
-          <h3 className="font-semibold text-gray-900">Create Email Template</h3>
+        <div ref={formRef} className="bg-white rounded-xl border border-blue-200 p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-gray-900">{editingId ? 'Edit Email Template' : 'Create Email Template'}</h3>
+            {editingId && (
+              <button type="button" onClick={resetFormState} className="text-xs text-gray-500 hover:text-gray-700 font-medium">
+                Cancel Edit
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Template Name *</label>
@@ -475,7 +528,7 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
               <label className="block text-xs font-semibold text-gray-600 mb-1">Category</label>
               <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white">
-                {['Marketing', 'Transactional', 'Newsletter', 'Promotional', 'Follow-up'].map(c => <option key={c}>{c}</option>)}
+                {Array.from(new Set(['Marketing', 'Transactional', 'Newsletter', 'Promotional', 'Follow-up', ...(form.category ? [form.category] : [])])).map(c => <option key={c}>{c}</option>)}
               </select>
             </div>
           </div>
@@ -503,11 +556,19 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
               <div className="p-4 text-sm" dangerouslySetInnerHTML={{ __html: form.bodyHtml.replace(/{{name}}/g, 'John') }} />
             </div>
           )}
-          <button onClick={save} disabled={saving}
-            className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold transition-colors">
-            {saving ? <Loader2 size={15} className="animate-spin" /> : null}
-            {saving ? 'Saving…' : 'Save Template'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={save} disabled={saving}
+              className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold transition-colors">
+              {saving ? <Loader2 size={15} className="animate-spin" /> : null}
+              {saving ? 'Saving…' : editingId ? 'Update Template' : 'Save Template'}
+            </button>
+            {editingId && (
+              <button type="button" onClick={resetFormState}
+                className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors">
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -533,10 +594,27 @@ export function EmailTemplatePage({ isPaid }: { isPaid: boolean }) {
                   <p className="font-semibold text-gray-900 text-sm">{t.name}</p>
                   <span className={`inline-block mt-0.5 px-2 py-0.5 text-xs rounded-full font-medium ${CATEGORY_COLORS[t.category] ?? 'bg-indigo-50 text-indigo-700'}`}>{t.category}</span>
                 </div>
-                <button onClick={() => del(t.id)} disabled={deleting === t.id}
-                  className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
-                  {deleting === t.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startEdit(t)}
+                    title="Edit template"
+                    aria-label="Edit template"
+                    className={`p-1.5 rounded-lg transition-colors ${editingId === t.id ? 'text-blue-600 bg-blue-50' : 'text-gray-400 hover:text-blue-600 hover:bg-blue-50'}`}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => del(t.id)}
+                    disabled={deleting === t.id}
+                    title="Delete template"
+                    aria-label="Delete template"
+                    className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                  >
+                    {deleting === t.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  </button>
+                </div>
               </div>
               <p className="text-xs text-gray-600 mb-2 truncate">{t.subject}</p>
               {t.variables?.length > 0 && (
